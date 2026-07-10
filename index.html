@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GudCord - O Chan de Conversa</title>
+    <script src="/socket.io/socket.io.js"></script>
+    <style>
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        body { font-family: arial, helvetica, sans-serif; font-size: 10pt; background-color: #FFFFEE; color: #800000; padding-bottom: 50px; }
+        a { color: #0000EE; text-decoration: underline; cursor: pointer; }
+        .container { max-width: 1000px; margin: 0 auto; padding: 10px; }
+        header { background: #D6DAF0; border-bottom: 1px solid #888; padding: 5px; display: flex; justify-content: space-between; align-items: center; }
+        .logo { font-weight: bold; font-size: 1.2em; color: #800000; text-decoration: none; }
+        .nav-bar { font-size: 0.9em; }
+        .panel { background: #F0E0D6; border: 1px solid #D9BFB7; padding: 10px; margin-bottom: 15px; border-radius: 2px; }
+        .post { background: #F0E0D6; border: 1px solid #D9BFB7; padding: 5px; margin-bottom: 10px; display: inline-block; width: 100%; min-height: 80px; }
+        .post-header { font-size: 0.8em; color: #117743; margin-bottom: 5px; }
+        .post-author { font-weight: bold; color: #117743; }
+        .post-meta { color: #888; }
+        .post-content { margin-left: 20px; margin-top: 5px; line-height: 1.4; white-space: pre-wrap; }
+        input[type="text"], input[type="password"], textarea { width: 100%; padding: 5px; margin-bottom: 5px; border: 1px solid #888; }
+        button { background: #D6DAF0; border: 1px solid #888; padding: 5px 10px; cursor: pointer; }
+        button:hover { background: #C0C0E0; }
+        .sidebar { float: right; width: 200px; background: #E0E0E0; border: 1px solid #CCC; padding: 10px; font-size: 0.9em; }
+        .friend-item { padding: 5px; border-bottom: 1px solid #CCC; cursor: pointer; display: flex; justify-content: space-between; }
+        .status-online { color: green; }
+        .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); justify-content: center; align-items: center; z-index: 1000; }
+        .modal-content { background: #FFF; padding: 20px; border: 2px solid #800000; width: 300px; text-align: center; }
+        .alert { color: red; font-size: 0.8em; margin-top: 5px; }
+        .success { color: green; font-size: 0.8em; margin-top: 5px; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <header>
+        <a href="#" class="logo">GudCord</a>
+        <div class="nav-bar">
+            <span id="userDisplay" style="color: #117743; font-weight: bold;">Visitante</span>
+            <span>[<a href="#" onclick="openModal('loginModal')">Login</a>]</span>
+            <span>[<a href="#" onclick="openModal('registerModal')">Criar Conta</a>]</span>
+            <span>[<a href="#" onclick="logout()">Sair</a>]</span>
+        </div>
+    </header>
+    <br>
+
+    <div style="overflow: hidden;">
+        <div class="panel">
+            <h2>Fio Geral: Conversa Livre</h2>
+            <div id="loginWarning" style="background: #ffcccc; padding: 10px; border: 1px solid red; margin-bottom: 10px; display: none;">
+                ⚠️ Você precisa fazer <b>Login</b> ou <b>Criar Conta</b> para enviar mensagens!
+            </div>
+            
+            <div style="margin-top: 10px; background: #F0E0D6; padding: 5px; border: 1px solid #D9BFB7;">
+                <textarea id="msgContent" rows="3" placeholder="Digite sua mensagem..." disabled></textarea>
+                <button id="sendBtn" onclick="sendMessage()" disabled>Enviar</button>
+            </div>
+            <hr style="margin: 15px 0; border: 0; border-top: 1px solid #D9BFB7;">
+            <div id="chatFeed"></div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal de Login -->
+<div id="loginModal" class="modal">
+    <div class="modal-content">
+        <h3>Login GudCord</h3>
+        <input type="text" id="loginUser" placeholder="Usuário">
+        <input type="password" id="loginPass" placeholder="Senha">
+        <div id="loginMsg"></div>
+        <button onclick="doLogin()">Entrar</button>
+        <br><br>
+        <a href="#" onclick="closeModal('loginModal')">Cancelar</a>
+    </div>
+</div>
+
+<!-- Modal de Registro -->
+<div id="registerModal" class="modal">
+    <div class="modal-content">
+        <h3>Criar Conta</h3>
+        <input type="text" id="regUser" placeholder="Escolha um usuário">
+        <input type="password" id="regPass" placeholder="Escolha uma senha">
+        <div id="regMsg"></div>
+        <button onclick="doRegister()">Registrar</button>
+        <br><br>
+        <a href="#" onclick="closeModal('registerModal')">Cancelar</a>
+    </div>
+</div>
+
+<script>
+    const socket = io();
+    let currentUser = null;
+
+    // Verifica se já existe sessão no localStorage (opcional, para persistência simples)
+    const savedUser = localStorage.getItem('gudcord_user');
+    if (savedUser) {
+        loginUser(savedUser);
+    }
+
+    function openModal(id) { document.getElementById(id).style.display = 'flex'; }
+    function closeModal(id) { 
+        document.getElementById(id).style.display = 'none';
+        document.getElementById('loginMsg').innerText = '';
+        document.getElementById('regMsg').innerText = '';
+    }
+
+    // Função de Registro
+    async function doRegister() {
+        const user = document.getElementById('regUser').value;
+        const pass = document.getElementById('regPass').value;
+        const msgDiv = document.getElementById('regMsg');
+
+        if (!user || !pass) {
+            msgDiv.innerHTML = '<span class="alert">Preencha todos os campos.</span>';
+            return;
+        }
+
+        try {
+            const res = await fetch('/api/register', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: user, password: pass })
+            });
+            const data = await res.json();
+            
+            if (data.success) {
+                msgDiv.innerHTML = '<span class="success">Sucesso! Agora faça login.</span>';
+                setTimeout(() => { closeModal('registerModal'); openModal('loginModal'); }, 1000);
+            } else {
+                msgDiv.innerHTML = `<span class="alert">${data.message}</span>`;
+            }
+        } catch (e) {
+            msgDiv.innerHTML = '<span class="alert">Erro ao conectar com servidor.</span>';
+        }
+    }
+
+    // Função de Login
+    async function doLogin() {
+        const user = document.getElementById('loginUser').value;
+        const pass = document.getElementById('loginPass').value;
+        const msgDiv = document.getElementById('loginMsg');
+
+        if (!user || !pass) {
+            msgDiv.innerHTML = '<span class="alert">Preencha todos os campos.</span>';
+            return;
+        }
+
+        try {
+            const res = await fetch('/api/login', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ username: user, password: pass })
+            });
+            const data = await res.json();
+            
+            if (data.success) {
+                loginUser(user);
+                closeModal('loginModal');
+            } else {
+                msgDiv.innerHTML = `<span class="alert">${data.message}</span>`;
+            }
+        } catch (e) {
+            msgDiv.innerHTML = '<span class="alert">Erro ao conectar com servidor.</span>';
+        }
+    }
+
+    function loginUser(username) {
+        currentUser = username;
+        document.getElementById('userDisplay').innerText = username;
+        document.getElementById('loginWarning').style.display = 'none';
+        document.getElementById('msgContent').disabled = false;
+        document.getElementById('sendBtn').disabled = false;
+        localStorage.setItem('gudcord_user', username);
+        socket.emit('chat message', { user: 'Sistema', text: `${username} entrou no chat.`, type: 'system' });
+    }
+
+    function logout() {
+        currentUser = null;
+        localStorage.removeItem('gudcord_user');
+        document.getElementById('userDisplay').innerText = 'Visitante';
+        document.getElementById('loginWarning').style.display = 'block';
+        document.getElementById('msgContent').disabled = true;
+        document.getElementById('sendBtn').disabled = true;
+        document.getElementById('msgContent').value = '';
+    }
+
+    function sendMessage() {
+        if (!currentUser) {
+            alert("Faça login primeiro!");
+            return;
+        }
+        const content = document.getElementById('msgContent').value;
+        if (!content.trim()) return;
+
+        const msgData = {
+            user: currentUser,
+            text: content,
+            time: new Date().toLocaleTimeString('pt-BR')
+        };
+
+        socket.emit('chat message', msgData);
+        document.getElementById('msgContent').value = '';
+    }
+
+    socket.on('chat message', (data) => {
+        const feed = document.getElementById('chatFeed');
+        const postDiv = document.createElement('div');
+        postDiv.className = 'post';
+        
+        let contentHtml = data.text;
+        if (data.type === 'system') {
+            contentHtml = `<i>${data.text}</i>`;
+            postDiv.style.background = '#E0E0E0';
+        }
+
+        postDiv.innerHTML = `
+            <div class="post-header">
+                <span class="post-author">${data.user}</span> 
+                <span class="post-meta">${data.time || new Date().toLocaleTimeString('pt-BR')}</span>
+            </div>
+            <div class="post-content">${contentHtml}</div>
+        `;
+        
+        feed.appendChild(postDiv);
+        window.scrollTo(0, document.body.scrollHeight);
+    });
+
+    document.getElementById('msgContent').addEventListener('keypress', function (e) {
+        if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            sendMessage();
+        }
+    });
+</script>
+
+</body>
+</html>
